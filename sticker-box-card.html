@@ -54,6 +54,83 @@
     color: #fff;
     font-weight: 600;
   }
+  .search-sticky {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    background: rgba(255, 248, 249, 0.92);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    padding: 4px 0 6px;
+    margin-bottom: 4px;
+  }
+  .search-wrap {
+    position: relative;
+    display: flex;
+    align-items: center;
+    background: var(--card);
+    border: 1.5px solid var(--border);
+    border-radius: 999px;
+    padding: 3px 10px 3px 12px;
+    transition: border-color 0.18s ease, box-shadow 0.18s ease;
+  }
+  .search-wrap:focus-within {
+    border-color: var(--pink);
+    box-shadow: 0 0 0 3px rgba(255, 122, 158, 0.14);
+  }
+  .search-icon {
+    font-size: 13px;
+    margin-right: 6px;
+    flex-shrink: 0;
+    opacity: 0.75;
+  }
+  .search-input {
+    border: none !important;
+    background: transparent !important;
+    padding: 5px 0 !important;
+    font-size: 12.5px;
+    color: var(--ink);
+    flex: 1;
+    min-width: 0;
+  }
+  .search-input::placeholder { color: #bfa3aa; }
+  .search-input::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; }
+  .search-hit {
+    font-size: 11px;
+    color: var(--pink);
+    background: var(--pink-soft);
+    padding: 2px 7px;
+    border-radius: 999px;
+    font-weight: 600;
+    margin-left: 6px;
+    flex-shrink: 0;
+    display: none;
+  }
+  .search-hit.show { display: inline-block; }
+  .search-clear {
+    border: none;
+    background: #f2dfe4;
+    color: var(--ink);
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    font-size: 10px;
+    line-height: 18px;
+    text-align: center;
+    padding: 0;
+    margin-left: 6px;
+    cursor: pointer;
+    flex-shrink: 0;
+    display: none;
+  }
+  .search-clear.show { display: inline-block; }
+  .hl {
+    color: var(--pink);
+    font-weight: 700;
+    background: var(--pink-soft);
+    border-radius: 3px;
+    padding: 0 1px;
+  }
   .tabs {
     display: flex;
     gap: 6px;
@@ -190,7 +267,16 @@
     </div>
   </div>
 
-  <div class="tip">点一下表情包自动复制发图代码，回输入框粘贴就能变成动图；不喜欢的点右上角 ✕ 删掉就好～</div>
+  <div class="tip">点一下表情包自动复制发图代码，回输入框粘贴就能变成动图；支持顶部关键词实时搜索，不喜欢的点右上角 ✕ 删掉就好～</div>
+
+  <div class="search-sticky">
+    <div class="search-wrap">
+      <span class="search-icon">🔍</span>
+      <input type="search" id="searchInput" class="search-input" placeholder="搜表情包名字（支持空格多词）..." autocomplete="off" />
+      <span class="search-hit" id="searchHit">0 张</span>
+      <button type="button" class="search-clear" id="searchClear" title="清空搜索">✕</button>
+    </div>
+  </div>
 
   <div class="tabs" id="tabs">
     <button class="tab active" data-cat="all">全部</button>
@@ -253,7 +339,21 @@ const DEFAULT_STICKERS = [
 
 let stickers = [];
 let activeCat = "all";
+let searchQuery = "";
 let toastTimer = null;
+
+function escapeHtml(str) {
+  return String(str).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+function highlightName(name, q) {
+  const safe = escapeHtml(name);
+  if (!q) return safe;
+  const terms = q.split(/\s+/).filter(Boolean).map(t => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  if (!terms.length) return safe;
+  const re = new RegExp(`(${terms.join("|")})`, "gi");
+  return safe.replace(re, '<span class="hl">$1</span>');
+}
 
 function showToast(msg) {
   const el = document.getElementById("toast");
@@ -293,10 +393,47 @@ function render() {
   document.querySelectorAll("#tabs .tab").forEach(btn => {
     btn.classList.toggle("active", btn.dataset.cat === activeCat);
   });
-  const list = activeCat === "all" ? stickers : stickers.filter(s => s.cat === activeCat);
+
+  const q = searchQuery.trim().toLowerCase();
+  const terms = q ? q.split(/\s+/).filter(Boolean) : [];
+  let list = activeCat === "all" ? stickers : stickers.filter(s => s.cat === activeCat);
+  if (terms.length > 0) {
+    list = list.filter(s => {
+      const nameOnly = String(s.name || "").toLowerCase();
+      const idOnly = String(s.id || "").toLowerCase();
+      return terms.every(t => nameOnly.includes(t) || idOnly === t);
+    });
+    list = list.slice().sort((a, b) => {
+      const an = String(a.name || "").toLowerCase();
+      const bn = String(b.name || "").toLowerCase();
+      const aStarts = an.startsWith(terms[0]) ? 0 : 1;
+      const bStarts = bn.startsWith(terms[0]) ? 0 : 1;
+      return aStarts - bStarts;
+    });
+  }
+
+  const hitEl = document.getElementById("searchHit");
+  const clearEl = document.getElementById("searchClear");
+  if (terms.length > 0) {
+    hitEl.textContent = `${list.length} 张`;
+    hitEl.classList.add("show");
+    clearEl.classList.add("show");
+  } else {
+    hitEl.classList.remove("show");
+    clearEl.classList.remove("show");
+  }
+
   const grid = document.getElementById("grid");
   if (list.length === 0) {
-    grid.innerHTML = `<div style="grid-column:1/-1;text-align:center;font-size:12px;color:#9e8289;padding:24px 0;">这个分类里空空的～点右上角「＋ 添新图」或「恢复默认」</div>`;
+    if (terms.length > 0 && activeCat !== "all") {
+      grid.innerHTML = `<div style="grid-column:1/-1;text-align:center;font-size:12px;color:#9e8289;padding:24px 0;">当前分类里没搜到「${escapeHtml(searchQuery.trim())}」～<br/><button id="btnSearchAll" class="chip-btn primary" style="margin-top:10px;">去「全部」分类里搜搜看</button></div>`;
+      const btnAll = document.getElementById("btnSearchAll");
+      if (btnAll) btnAll.onclick = () => { activeCat = "all"; render(); };
+    } else if (terms.length > 0) {
+      grid.innerHTML = `<div style="grid-column:1/-1;text-align:center;font-size:12px;color:#9e8289;padding:24px 0;">没有搜到包含「${escapeHtml(searchQuery.trim())}」的表情包～换个词试试？</div>`;
+    } else {
+      grid.innerHTML = `<div style="grid-column:1/-1;text-align:center;font-size:12px;color:#9e8289;padding:24px 0;">这个分类里空空的～点右上角「＋ 添新图」或「恢复默认」</div>`;
+    }
     return;
   }
   grid.innerHTML = "";
@@ -325,7 +462,7 @@ function render() {
 
     const name = document.createElement("div");
     name.className = "sticker-name";
-    name.textContent = s.name;
+    name.innerHTML = highlightName(s.name, searchQuery.trim());
 
     card.appendChild(del);
     card.appendChild(img);
@@ -333,6 +470,22 @@ function render() {
     grid.appendChild(card);
   });
 }
+
+const searchInputEl = document.getElementById("searchInput");
+searchInputEl.addEventListener("input", (e) => {
+  const prevEmpty = !searchQuery.trim();
+  searchQuery = e.target.value;
+  if (prevEmpty && searchQuery.trim() && activeCat !== "all") {
+    activeCat = "all";
+  }
+  render();
+});
+document.getElementById("searchClear").onclick = () => {
+  searchQuery = "";
+  searchInputEl.value = "";
+  render();
+  searchInputEl.focus();
+};
 
 document.querySelectorAll("#tabs .tab").forEach(btn => {
   btn.onclick = () => {
